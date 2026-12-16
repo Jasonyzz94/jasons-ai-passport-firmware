@@ -12,6 +12,7 @@
 #include "sys.h"
 #include "tank_app.h"
 #include "tank_art.h"
+#include "tank_art_tables.h"
 #include "tank_sim.h"
 #include "tank_svc.h"
 #include "tank_tap.h"
@@ -40,6 +41,7 @@ static const char *TAG = "tank";
 #define PET_SAVE_MS (5 * 60 * 1000)   // 定时存一次饥饿与成长
 #define NVS_NS      "fishtank"
 #define STACK_BYTES 6144
+#define TABLES_KEEP_FREE (20 * 1024)   // 把查找表拷进 RAM 后至少还要留给 Wi-Fi/界面的内存
 
 typedef enum { EV_KEY = 0, EV_KNOCK } event_kind_t;
 typedef struct { uint8_t kind, key, press; } tank_event_t;
@@ -51,6 +53,7 @@ typedef struct {
 } tank_mem_t;
 
 static tank_mem_t *s_m;
+static tank_art_tables_t *s_ram_tables;   // 内存够时把查找表从 flash 拷到 RAM,画得更快
 static uint16_t *s_band[2];               // LVGL 绘制缓冲的前后两半
 static int s_band_rows;
 static QueueHandle_t s_events;
@@ -170,6 +173,8 @@ static void prepare_band(uint16_t *band, int rows, uint8_t mirror)
     }
 }
 
+static uint32_t now_us32(void) { return (uint32_t)esp_timer_get_time(); }
+
 static void render_task(void *arg)
 {
     esp_lcd_panel_handle_t panel = (esp_lcd_panel_handle_t)arg;
@@ -185,6 +190,11 @@ static void render_task(void *arg)
     int64_t prev_us = esp_timer_get_time(), battery_us = prev_us, pets_saved_us = prev_us, stats_us = prev_us;
     int64_t render_us_sum = 0, render_us_max = 0;
     int frames = 0, bands_sent = 0;
+    // 每 5 秒的耗时分解(微秒累计),找出慢在哪一层。
+    static tank_art_prof_t prof;
+    uint32_t sim_us = 0, begin_us = 0, conv_us = 0, send_us = 0;
+    memset(&prof, 0, sizeof(prof));
+    tank_art_profile(now_us32, &prof);
     // 让 LVGL 任务先暂停刷屏、发完它最后一条 DMA,再开始画。
     vTaskDelay(pdMS_TO_TICKS(30));
     TickType_t wake = xTaskGetTickCount();
@@ -201,6 +211,7 @@ static void render_task(void *arg)
         float dt = (now - prev_us) / 1e6f;
         prev_us = now;
         if (dt > 0.1f) dt = 0.1f;
+        uint32_t ts = now_us32();
         tank_app_events(app, tank, tank_step(tank, dt, 1));
         s_sens = app->set.sensitivity;
         s_listening = app->set.listening && app->mic_available;
@@ -212,10 +223,13 @@ static void render_task(void *arg)
 
         tank_ui_t ui;
         tank_app_ui(app, tank, dt, battery, &ui);
+        sim_us += now_us32() - ts;
 
         xSemaphoreTake(s_frame_lock, portMAX_DELAY);
         if (!s_paused) {
+            ts = now_us32();
             tank_art_begin_frame(tank, &ui, text);
+            begin_us += now_us32() - ts;
             const uint8_t mirror = app->set.mirror;
             if (mirror != shown_mirror || s_redraw) {
                 memset(prev_black, 0, sizeof(prev_black));
@@ -230,10 +244,14 @@ static void render_task(void *arg)
                 const bool black = band_is_black(band, rows);
                 if (black && prev_black[b]) continue;          // 屏幕上已经是黑的
                 prev_black[b] = black;
+                ts = now_us32();
                 prepare_band(band, rows, mirror);
+                conv_us += now_us32() - ts;
                 const int py0 = mirror == TANK_MIRROR_UD ? TANK_H - y0 - rows : y0;
                 // 只是排队一次 DMA 传输;驱动会先等上一条发完。
+                ts = now_us32();
                 const esp_err_t err = esp_lcd_panel_draw_bitmap(panel, 0, py0, TANK_W, py0 + rows, band);
+                send_us += now_us32() - ts;
                 if (err != ESP_OK) ESP_LOGW(TAG, "band %d send failed: %s", b, esp_err_to_name(err));
                 last_sent = 1 - last_sent;
                 bands_sent++;
@@ -261,6 +279,22 @@ static void render_task(void *arg)
                      frames ? (int)(render_us_sum / frames / 1000) : 0, (int)(render_us_max / 1000),
                      frames ? bands_sent / frames : 0, (int)s_paused,
                      (unsigned)(tank->pet_count + TANK_SCHOOL), (unsigned)sys_free_heap());
+            if (frames) {
+                const int f = frames;
+                ESP_LOGI(TAG, "per frame ms: sim %d.%d, setup %d.%d, decor %d.%d, fish %d.%d, effects %d.%d, text %d.%d, "
+                         "convert %d.%d, send-wait %d.%d (tables in %s, %d-row bands)",
+                         (int)(sim_us / f / 1000), (int)(sim_us / f / 100 % 10),
+                         (int)(begin_us / f / 1000), (int)(begin_us / f / 100 % 10),
+                         (int)(prof.decor_us / f / 1000), (int)(prof.decor_us / f / 100 % 10),
+                         (int)(prof.fish_us / f / 1000), (int)(prof.fish_us / f / 100 % 10),
+                         (int)(prof.effects_us / f / 1000), (int)(prof.effects_us / f / 100 % 10),
+                         (int)(prof.overlay_us / f / 1000), (int)(prof.overlay_us / f / 100 % 10),
+                         (int)(conv_us / f / 1000), (int)(conv_us / f / 100 % 10),
+                         (int)(send_us / f / 1000), (int)(send_us / f / 100 % 10),
+                         s_ram_tables ? "RAM" : "flash", band_rows);
+            }
+            memset(&prof, 0, sizeof(prof));
+            sim_us = begin_us = conv_us = send_us = 0;
             stats_us = now;
             frames = 0;
             bands_sent = 0;
@@ -277,6 +311,7 @@ static void render_task(void *arg)
     vTaskDelay(pdMS_TO_TICKS(20));
     save_pets();
     if (s_m->app.settings_dirty) save_settings();
+    tank_art_profile(NULL, NULL);
     xSemaphoreGive(s_done);
     vTaskDelete(NULL);
 }
@@ -288,6 +323,8 @@ static void release_all(void)
     s_m = NULL;
     s_band[0] = s_band[1] = NULL;
     tank_art_deinit();
+    free(s_ram_tables);
+    s_ram_tables = NULL;
     if (s_events) vQueueDelete(s_events);
     if (s_done) vSemaphoreDelete(s_done);
     if (s_frame_lock) vSemaphoreDelete(s_frame_lock);
@@ -321,6 +358,17 @@ bool tank_svc_start(void *dma_buf, size_t dma_bytes)
         return false;
     }
 
+    // 查找表默认从 flash 读;C3 只有 16 KB 缓存,逐像素取纹理会频繁缺页。内存宽裕时
+    // (拷完还剩 TABLES_KEEP_FREE 以上,且有一整块放得下)拷一份到 RAM,不够就继续用 flash。
+    if (sys_largest_block() >= sizeof(tank_art_tables_t) + 1024 &&
+        sys_free_heap() >= sizeof(tank_art_tables_t) + TABLES_KEEP_FREE) {
+        s_ram_tables = malloc(sizeof(tank_art_tables_t));
+        if (s_ram_tables) {
+            memcpy(s_ram_tables, &tank_art_blob.t, sizeof(*s_ram_tables));
+            tank_art_set_tables(s_ram_tables);
+        }
+    }
+
     tank_init(&s_m->tank, (uint32_t)esp_timer_get_time() ^ 0xA5F00D);
     tank_settings_t saved;
     bool have_saved;
@@ -347,8 +395,9 @@ bool tank_svc_start(void *dma_buf, size_t dma_bytes)
         release_all();
         return false;
     }
-    ESP_LOGI(TAG, "open: mic=%d fish=%u bands=%d rows, free heap %u, largest block %u", mic,
-             (unsigned)(s_m->tank.pet_count + TANK_SCHOOL), rows, (unsigned)sys_free_heap(),
+    ESP_LOGI(TAG, "open: mic=%d fish=%u bands=%d rows, tables in %s, free heap %u, largest block %u", mic,
+             (unsigned)(s_m->tank.pet_count + TANK_SCHOOL), rows, s_ram_tables ? "RAM" : "flash",
+             (unsigned)sys_free_heap(),
              (unsigned)sys_largest_block());
     return true;
 }

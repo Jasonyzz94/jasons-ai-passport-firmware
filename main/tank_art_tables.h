@@ -47,5 +47,9 @@ typedef union {
 
 extern const tank_art_blob_t tank_art_blob;
 
+// Use a RAM copy of the tables (faster than reading flash through the 16 KB
+// cache); NULL goes back to the flash copy. Call after tank_art_init().
+void tank_art_set_tables(const tank_art_tables_t *t);
+
 // Compute every table into *out (host generator only).
 void tank_art_build_tables(tank_art_tables_t *out);

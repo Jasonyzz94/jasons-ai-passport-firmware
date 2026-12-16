@@ -943,16 +943,43 @@ static void mask_corners(void) {
     }
 }
 
+static uint32_t (*s_prof_now)(void);
+static tank_art_prof_t *s_prof;
+
+void tank_art_profile(uint32_t (*now_us)(void), tank_art_prof_t *acc) {
+    s_prof_now = now_us;
+    s_prof = acc;
+}
+
 void tank_art_render_band(uint16_t *band, int y0, int rows) {
     s_band = band; s_y0 = y0; s_y1 = y0 + rows;
     memset(band, 0, (size_t)W * rows * sizeof(uint16_t));
     if (!s_tank) return;
+    if (!s_prof) {
+        if (s_tank->decor) draw_decor();
+        for (int i = 0; i < s_job_n; i++) draw_fish(&s_jobs[i]);
+        draw_effects();
+        draw_overlay();
+        mask_corners();
+        return;
+    }
+    uint32_t t0 = s_prof_now(), t1;
     if (s_tank->decor) draw_decor();
+    t1 = s_prof_now(); s_prof->decor_us += t1 - t0; t0 = t1;
     for (int i = 0; i < s_job_n; i++) draw_fish(&s_jobs[i]);
+    t1 = s_prof_now(); s_prof->fish_us += t1 - t0; t0 = t1;
     draw_effects();
+    t1 = s_prof_now(); s_prof->effects_us += t1 - t0; t0 = t1;
     draw_overlay();
     mask_corners();
+    t1 = s_prof_now(); s_prof->overlay_us += t1 - t0;
 }
+
+#ifndef TANK_ART_GEN
+void tank_art_set_tables(const tank_art_tables_t *t) {
+    s_tab = (tank_art_tables_t *)(t ? t : &tank_art_blob.t);
+}
+#endif
 
 static bool art_alloc(void) {
     if (!s_jt) s_jt = malloc(sizeof(*s_jt));

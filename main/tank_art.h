@@ -54,3 +54,8 @@ void tank_art_begin_frame(const tank_t *t, const tank_ui_t *ui, const tank_text_
 
 // Render rows [y0, y0 + rows) into band (TANK_W * rows pixels).
 void tank_art_render_band(uint16_t *band, int y0, int rows);
+
+// Optional profiling: when acc is set, tank_art_render_band() adds the time
+// spent in each layer (now_us() is a microsecond clock). NULL turns it off.
+typedef struct { uint32_t decor_us, fish_us, effects_us, overlay_us; } tank_art_prof_t;
+void tank_art_profile(uint32_t (*now_us)(void), tank_art_prof_t *acc);
