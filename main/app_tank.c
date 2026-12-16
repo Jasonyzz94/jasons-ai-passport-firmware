@@ -15,17 +15,26 @@ static bool s_running;   // 渲染任务在跑
 static bool s_yielded;   // 屏幕暂时还给了 LVGL(提醒浮层)
 static lv_obj_t *s_err;
 
+// 把屏幕在 LVGL 和鱼缸之间交接。只暂停刷屏定时器不够:LVGL 9 里任何一次失效
+// (状态栏时钟、后台服务改标签)都会发 REFR_REQUEST 把定时器重新唤醒,LVGL 就会和
+// 鱼缸同时往同一块缓冲画、同时用 SPI 总线(真机上 14 秒后 spi_bus_lock 断言重启)。
+// 所以还要关掉失效登记;交还时整屏失效一次,补上期间漏掉的改动。
+static bool s_lvgl_off;
+
 static void lvgl_refresh(bool on)
 {
     lv_display_t *disp = lv_display_get_default();
-    if (!disp) return;
+    if (!disp || on == !s_lvgl_off) return;
     lv_timer_t *refr = lv_display_get_refr_timer(disp);
-    if (!refr) return;
     if (on) {
-        lv_timer_resume(refr);
+        lv_display_enable_invalidation(disp, true);
+        s_lvgl_off = false;
+        if (refr) lv_timer_resume(refr);
         lv_obj_invalidate(lv_screen_active());   // 鱼缸画过的地方整屏重画
     } else {
-        lv_timer_pause(refr);
+        lv_display_enable_invalidation(disp, false);
+        s_lvgl_off = true;
+        if (refr) lv_timer_pause(refr);
     }
 }
 

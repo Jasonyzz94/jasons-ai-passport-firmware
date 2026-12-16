@@ -252,10 +252,14 @@ static void render_task(void *arg)
         }
         if (tank_app_take_settings_save(app)) save_settings();
 
-        if (now - stats_us > 10 * 1000000LL && frames) {
-            const float secs = (now - stats_us) / 1e6f;
-            ESP_LOGI(TAG, "%.1f fps, draw+send avg %lld ms max %lld ms, %d bands/frame, %u fish, free heap %u",
-                     frames / secs, render_us_sum / frames / 1000, render_us_max / 1000, bands_sent / frames,
+        // 每 5 秒一行,画不出帧(frames=0)时也打印,便于看出是卡住还是暂停。
+        if (now - stats_us > 5 * 1000000LL) {
+            const int ms = (int)((now - stats_us) / 1000);
+            const int fps10 = frames * 10000 / (ms > 0 ? ms : 1);
+            ESP_LOGI(TAG, "%d.%d fps (%d frames), draw+send avg %d ms max %d ms, %d bands/frame, paused=%d, %u fish, "
+                     "free heap %u", fps10 / 10, fps10 % 10, frames,
+                     frames ? (int)(render_us_sum / frames / 1000) : 0, (int)(render_us_max / 1000),
+                     frames ? bands_sent / frames : 0, (int)s_paused,
                      (unsigned)(tank->pet_count + TANK_SCHOOL), (unsigned)sys_free_heap());
             stats_us = now;
             frames = 0;
