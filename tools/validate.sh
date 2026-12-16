@@ -122,7 +122,7 @@ run_static_checks() {
         tests/test_tank_sim.c main/tank_sim.c -lm -o "${test_dir}/test_tank_sim"
     "${test_dir}/test_tank_sim"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
-        tests/test_tank_art.c main/tank_art.c main/tank_sim.c -lm -o "${test_dir}/test_tank_art"
+        tests/test_tank_art.c main/tank_art.c main/tank_art_tables.c main/tank_sim.c -lm -o "${test_dir}/test_tank_art"
     "${test_dir}/test_tank_art"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
         tests/test_tank_app.c main/tank_app.c main/tank_sim.c -lm -o "${test_dir}/test_tank_app"

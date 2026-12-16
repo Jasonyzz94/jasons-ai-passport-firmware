@@ -7,6 +7,7 @@
 // blend. Per-fish float set-up happens once per frame in tank_art_begin_frame().
 // Pitch is drawn as a vertical shear, which keeps every column independent.
 #include "tank_art.h"
+#include "tank_art_tables.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -17,7 +18,6 @@
 #define PI_F 3.14159265f
 
 // ---------------------------------------------------------------- colours ---
-typedef struct { uint8_t r, g, b; } rgb_t;
 
 static inline uint16_t pack(int r, int g, int b) {
     return (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
@@ -87,30 +87,17 @@ static const species_t SP[TANK_SP_COUNT] = {
     [TANK_SP_NEON]    = {0.20f, 0.42f, 0.22f, 0.30f, 0.30f, TAIL_LUNATE, {0.46f, 0.60f, 0.6f, 0.14f}, {0.56f, 0.78f, 0.76f, 0.10f}, 0.45f, {40, 200, 255}, {200, 220, 255}, 0},
 };
 
-#define TEX_T 48
-#define TEX_N 24
-#define SHAPE_N 128
-#define TAIL_N 64
-#define FIN_N 104               // fin cross-sections over t in [0, 1.3)
-#define GRAD_N 16
-// The large tables live on the heap (about 32 KB in all) so that a firmware
-// which only opens the tank now and then does not keep them in .bss:
-// tank_art_init() allocates them and tank_art_deinit() frees them.
-typedef struct {
-    uint16_t tex[TANK_SP_COUNT][TEX_T][TEX_N];
-    uint16_t shape[TANK_SP_COUNT][SHAPE_N + 1];        // Q12 of bh
-    uint16_t tail_h[TANK_SP_COUNT][TAIL_N + 1];        // Q12 body lengths
-    int16_t tail_notch[TANK_SP_COUNT][TAIL_N + 1];     // Q12, -1 = none
-    int16_t fin[TANK_SP_COUNT][2][FIN_N][2];           // [dorsal/anal][t] lo, hi (Q12), lo > hi = none
-    rgb_t grad[TANK_SP_COUNT][2][GRAD_N];              // [tail/fin][q]
-} species_tables_t;
-static species_tables_t *s_sp;
-#define s_tex        (s_sp->tex)
-#define s_shape      (s_sp->shape)
-#define s_tail_h     (s_sp->tail_h)
-#define s_tail_notch (s_sp->tail_notch)
-#define s_fin        (s_sp->fin)
-#define s_grad       (s_sp->grad)
+// The large species and decor tables (about 32 KB) are generated on the host by
+// tools/gen_tank_tables.c and kept in flash (main/tank_art_tables.c): the
+// toolbox has too little free RAM to build them when the tank opens.
+// tank_art_build_tables() is the code that computes them.
+static tank_art_tables_t *s_tab;
+#define s_tex        (s_tab->tex)
+#define s_shape      (s_tab->shape)
+#define s_tail_h     (s_tab->tail_h)
+#define s_tail_notch (s_tab->tail_notch)
+#define s_fin        (s_tab->fin)
+#define s_grad       (s_tab->grad)
 static uint8_t s_light_mul[TEX_N], s_light_hl[TEX_N];
 
 static rgb_t body_color(int sp, float t, float ny) {
@@ -199,19 +186,10 @@ static void fin_section(const float tri[4], float t, float *lo, float *hi) {
 }
 
 // ------------------------------------------------------------------ decor ---
-#define GRASS_N 56
-#define CORAL_N 15
-typedef struct { float x, h, lean, p, c; } blade_t;
-typedef struct { float x1, y1, x2, y2, w; uint8_t depth; } branch_t;
-typedef struct {
-    blade_t grass[GRASS_N];
-    branch_t coral[CORAL_N];
-} decor_tables_t;
-static decor_tables_t *s_decor;
-#define s_grass (s_decor->grass)
-#define s_coral (s_decor->coral)
-static int s_grass_n;
-static int s_coral_n;
+#define s_grass   (s_tab->grass)
+#define s_coral   (s_tab->coral)
+#define s_grass_n (s_tab->grass_n)
+#define s_coral_n (s_tab->coral_n)
 static const float KELP[4][3] = {{26, 150, 0}, {38, 104, 1.7f}, {218, 170, 0.8f}, {229, 118, 2.6f}};
 static const float STONES[3][4] = {{58, TANK_FLOOR + 7, 15, 8}, {150, TANK_FLOOR + 8, 19, 10}, {184, TANK_FLOOR + 7, 10, 6}};
 
@@ -234,7 +212,6 @@ static bool art_alloc(void);
 
 bool tank_art_init(void) {
     if (!art_alloc()) return false;
-    s_rng = 0x2545F491u;   // same plants and coral every time the tank opens
     for (int i = 0; i < 256; i++) s_sin[i] = (int16_t)lrintf(sinf(i * 2 * PI_F / 256) * 32767);
     for (int i = 0; i <= 256; i++) { float d = sqrtf(i / 256.0f); s_halo[i] = (uint8_t)lrintf((1 - d) * (1 - d) * 255); }
     for (int i = 0; i < ENV_N; i++) {
@@ -249,6 +226,17 @@ bool tank_art_init(void) {
         s_light_mul[n] = (uint8_t)lrintf((0.72f + 0.28f * sqrtf(fmaxf(0, 1 - ny * ny))) * 255);
         s_light_hl[n] = (uint8_t)lrintf(0.55f * expf(-powf((ny + 0.52f) / 0.2f, 2)) * 255);
     }
+#ifndef TANK_ART_GEN
+    // Read-only: the pointer is non-const only because tank_art_build_tables() writes through it.
+    s_tab = (tank_art_tables_t *)&tank_art_blob.t;
+#endif
+    return true;
+}
+
+void tank_art_build_tables(tank_art_tables_t *out) {
+    memset(out, 0, sizeof(*out));
+    s_tab = out;
+    s_rng = 0x2545F491u;
     for (int sp = 0; sp < TANK_SP_COUNT; sp++) {
         const species_t *S = &SP[sp];
         for (int i = 0; i < TEX_T; i++) for (int n = 0; n < TEX_N; n++) {
@@ -281,7 +269,6 @@ bool tank_art_init(void) {
     }
     s_coral_n = 0;
     coral_branch(170, TANK_FLOOR + 3, -PI_F / 2, 20, 3.4f, 3);
-    return true;
 }
 
 // ------------------------------------------------------------ primitives ----
@@ -968,20 +955,12 @@ void tank_art_render_band(uint16_t *band, int y0, int rows) {
 }
 
 static bool art_alloc(void) {
-    if (!s_sp) s_sp = malloc(sizeof(*s_sp));
-    if (!s_decor) s_decor = malloc(sizeof(*s_decor));
     if (!s_jt) s_jt = malloc(sizeof(*s_jt));
-    if (s_sp && s_decor && s_jt) return true;
-    tank_art_deinit();
-    return false;
+    return s_jt != NULL;
 }
 
 void tank_art_deinit(void) {
-    free(s_sp);
-    free(s_decor);
     free(s_jt);
-    s_sp = NULL;
-    s_decor = NULL;
     s_jt = NULL;
     s_job_n = 0;
     s_portrait_n = 0;

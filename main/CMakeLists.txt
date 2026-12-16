@@ -7,7 +7,7 @@ idf_component_register(
     SRCS ${TOOLBOX_SRCS}
          "shell.c" "ui.c" "icons.c" "pixel_art.c" "settings.c"
          "pomodoro.c" "audio_dsp.c" "hid_keymap.c" "ble_sec.c" "link_proto.c" "weather_shape.c" "noise_gen.c" "ics_parse.c" "pet.c" "pet_art.c" "breath.c" "voice_cfg.c" "wifi_list.c"
-         "tank_app.c" "tank_art.c" "tank_sim.c" "tank_tap.c" "tank_text_lvgl.c"
+         "tank_app.c" "tank_art.c" "tank_art_tables.c" "tank_sim.c" "tank_tap.c" "tank_text_lvgl.c"
     INCLUDE_DIRS "."
     REQUIRES bsp esp_lcd esp_timer nvs_flash esp_wifi esp_netif esp_event esp_http_client
              esp_http_server json lwip bt esp_hid mbedtls

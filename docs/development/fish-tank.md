@@ -68,16 +68,22 @@ tuned on hardware.
   close it resumes LVGL and invalidates the whole screen. The app keeps the
   screen awake while it is in front.
 - `main/esp_tank.c` is the runtime: a render task at priority 3 (below LVGL's
-  4), the key/knock event queue and NVS saving. Everything it needs (about
-  70 KB: lookup tables, two DMA bands, world state, task stack) is allocated on
-  open and freed on close; if memory is short the app shows a message instead.
+  4), the key/knock event queue and NVS saving. The ESP32-C3 has no
+  PSRAM and, with Wi-Fi up, the toolbox has only 35–50 KB free with a largest
+  block around 16 KB. So the ~28 KB renderer tables are generated on the host
+  (`tools/gen_tank_tables.c`) into flash (`main/tank_art_tables.c`; the host
+  test fails if that file is stale), and the two DMA bands are the two halves of
+  LVGL's existing 19.2 KB draw buffer (20 rows each), which LVGL does not use
+  while the tank is open. Opening allocates only about 14 KB (world state,
+  per-frame fish list, task stack; largest piece about 6 KB), freed on close;
+  if even that fails the app shows a message instead.
 - Knocks come from `audio_pcm_tap_start()` in `main/esp_audio.c`, which hands
   the audio task's 16 kHz PCM to the detector; the tank does not open the
   microphone itself.
 - `main/tank_tap.c` knock detector, `main/tank_sim.c` world, `main/tank_art.c`
   renderer, `main/tank_app.c` controls and messages: pure C with host tests in
   `tests/test_tank_*.c`.
-- The renderer draws 32-row RGB565 bands into two DMA buffers; one band is drawn
+- The renderer draws RGB565 bands into two DMA buffers; one band is drawn
   while the previous one is transferred. Bands that stay black are not resent.
   Only LVGL's Montserrat 10/12 glyph data is used for the tank's text.
 - The serial log reports fps, draw time, bands per frame and free heap every ten

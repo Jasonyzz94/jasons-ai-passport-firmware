@@ -1,6 +1,7 @@
 // Host test for main/tank_art.c. Renders complete frames band by band and checks
 // invariants. With TANK_ART_OUT=<dir> it also writes the frames as PPM images.
 #include "tank_art.h"
+#include "tank_art_tables.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,6 +55,10 @@ static int lit(const uint16_t *frame, int x, int y, int r) {
 }
 
 int main(void) {
+    static tank_art_blob_t fresh;
+    tank_art_build_tables(&fresh.t);
+    CHECK(memcmp(fresh.raw, tank_art_blob.raw, sizeof(fresh.raw)) == 0,
+          "main/tank_art_tables.c is stale: regenerate it with tools/gen_tank_tables.c");
     CHECK(tank_art_init(), "tables allocate");
     tank_init(&T, 1234);
     for (int i = 0; i < 90; i++) tank_step(&T, 1.0f / 30, 1);

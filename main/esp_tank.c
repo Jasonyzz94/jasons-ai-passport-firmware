@@ -4,7 +4,10 @@
 //   tank_render(优先级 3,低于 LVGL 的 4)推进鱼缸世界,按 32 行一条画帧,
 //              一条在 DMA 发送时画下一条;处理按键和敲击事件队列
 //   音频任务(esp_audio.c)通过 audio_pcm_tap 把 16 kHz PCM 交给敲击检测
-// 内存(约 70 KB)只在鱼缸打开时占用:查找表、两条 DMA 缓冲、世界状态和任务栈。
+// 内存:ESP32-C3 没有 PSRAM,工具箱开着 Wi-Fi 时只剩三四十 KB、最大连续块约 16 KB。
+// 所以约 28 KB 的查找表放在 flash(tank_art_tables.c);两条 DMA 条带直接借用 LVGL
+// 已有的 19.2 KB 绘制缓冲(鱼缸打开期间 LVGL 不刷屏,不会用它);打开时只再申请
+// 世界状态、每帧的鱼列表和任务栈,一共约 14 KB,最大的一块约 6 KB。
 #include "svc.h"
 #include "sys.h"
 #include "tank_app.h"
@@ -15,7 +18,6 @@
 #include "tank_text_lvgl.h"
 
 #include "bsp_display.h"
-#include "esp_heap_caps.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -30,8 +32,9 @@
 
 static const char *TAG = "tank";
 
-#define BAND_ROWS   32
-#define BAND_COUNT  ((TANK_H + BAND_ROWS - 1) / BAND_ROWS)
+#define BAND_ROWS_MAX 32
+#define BAND_ROWS_MIN 8
+#define BAND_COUNT_MAX (TANK_H / BAND_ROWS_MIN)
 #define FRAME_MS    33                // 目标约 30 fps
 #define BATTERY_MS  10000
 #define PET_SAVE_MS (5 * 60 * 1000)   // 定时存一次饥饿与成长
@@ -45,10 +48,11 @@ typedef struct {
     tank_t tank;
     tank_app_t app;
     tank_tap_t tap;
-    uint16_t *band[2];
 } tank_mem_t;
 
 static tank_mem_t *s_m;
+static uint16_t *s_band[2];               // LVGL 绘制缓冲的前后两半
+static int s_band_rows;
 static QueueHandle_t s_events;
 static SemaphoreHandle_t s_done;          // 渲染任务退出时给出
 static SemaphoreHandle_t s_frame_lock;    // 画一帧期间持有;暂停时拿到它即表示这一帧画完
@@ -172,7 +176,9 @@ static void render_task(void *arg)
     tank_t *tank = &s_m->tank;
     tank_app_t *app = &s_m->app;
     const tank_text_api_t *text = tank_text_lvgl();
-    bool prev_black[BAND_COUNT] = {0};
+    const int band_rows = s_band_rows;
+    const int band_count = (TANK_H + band_rows - 1) / band_rows;
+    bool prev_black[BAND_COUNT_MAX] = {0};
     uint8_t shown_mirror = 0xFF;
     int last_sent = 1;
     int battery = sys_battery_soc();
@@ -217,9 +223,9 @@ static void render_task(void *arg)
                 s_redraw = false;
             }
             const int64_t t0 = esp_timer_get_time();
-            for (int b = 0; b < BAND_COUNT; b++) {
-                const int y0 = b * BAND_ROWS, rows = y0 + BAND_ROWS > TANK_H ? TANK_H - y0 : BAND_ROWS;
-                uint16_t *band = s_m->band[1 - last_sent];   // 另一条可能还在 DMA 发送
+            for (int b = 0; b < band_count; b++) {
+                const int y0 = b * band_rows, rows = y0 + band_rows > TANK_H ? TANK_H - y0 : band_rows;
+                uint16_t *band = s_band[1 - last_sent];   // 另一条可能还在 DMA 发送
                 tank_art_render_band(band, y0, rows);
                 const bool black = band_is_black(band, rows);
                 if (black && prev_black[b]) continue;          // 屏幕上已经是黑的
@@ -274,12 +280,9 @@ static void render_task(void *arg)
 // ----------------------------------------------------------------- 接口 ----
 static void release_all(void)
 {
-    if (s_m) {
-        heap_caps_free(s_m->band[0]);
-        heap_caps_free(s_m->band[1]);
-        free(s_m);
-        s_m = NULL;
-    }
+    free(s_m);
+    s_m = NULL;
+    s_band[0] = s_band[1] = NULL;
     tank_art_deinit();
     if (s_events) vQueueDelete(s_events);
     if (s_done) vSemaphoreDelete(s_done);
@@ -290,21 +293,24 @@ static void release_all(void)
     s_task = NULL;
 }
 
-bool tank_svc_start(void)
+bool tank_svc_start(void *dma_buf, size_t dma_bytes)
 {
     if (s_task) return true;
     esp_lcd_panel_handle_t panel = bsp_display_panel();
-    if (!panel) return false;
-    const size_t band_bytes = TANK_W * BAND_ROWS * sizeof(uint16_t);
+    int rows = (int)(dma_bytes / 2 / (TANK_W * sizeof(uint16_t)));
+    if (rows > BAND_ROWS_MAX) rows = BAND_ROWS_MAX;
+    if (!panel || !dma_buf || rows < BAND_ROWS_MIN) {
+        ESP_LOGE(TAG, "no display buffer to borrow (%u bytes)", (unsigned)dma_bytes);
+        return false;
+    }
+    s_band_rows = rows;
+    s_band[0] = dma_buf;
+    s_band[1] = (uint16_t *)dma_buf + TANK_W * rows;
     s_m = calloc(1, sizeof(*s_m));
     s_events = xQueueCreate(16, sizeof(tank_event_t));
     s_done = xSemaphoreCreateBinary();
     s_frame_lock = xSemaphoreCreateMutex();
-    if (s_m) {
-        s_m->band[0] = heap_caps_malloc(band_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-        s_m->band[1] = heap_caps_malloc(band_bytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    }
-    if (!s_m || !s_m->band[0] || !s_m->band[1] || !s_events || !s_done || !s_frame_lock || !tank_art_init()) {
+    if (!s_m || !s_events || !s_done || !s_frame_lock || !tank_art_init()) {
         ESP_LOGE(TAG, "not enough memory for the tank (free %u, largest block %u)", (unsigned)sys_free_heap(),
                  (unsigned)sys_largest_block());
         release_all();
@@ -337,7 +343,9 @@ bool tank_svc_start(void)
         release_all();
         return false;
     }
-    ESP_LOGI(TAG, "open: mic=%d fish=%u", mic, (unsigned)(s_m->tank.pet_count + TANK_SCHOOL));
+    ESP_LOGI(TAG, "open: mic=%d fish=%u bands=%d rows, free heap %u, largest block %u", mic,
+             (unsigned)(s_m->tank.pet_count + TANK_SCHOOL), rows, (unsigned)sys_free_heap(),
+             (unsigned)sys_largest_block());
     return true;
 }
 
@@ -366,6 +374,8 @@ void tank_svc_pause(bool paused)
         if (xSemaphoreTake(s_frame_lock, pdMS_TO_TICKS(500)) == pdTRUE) xSemaphoreGive(s_frame_lock);
         vTaskDelay(pdMS_TO_TICKS(10));   // 最后一条 DMA
     } else {
+        // LVGL 刚用完这块缓冲,它最后一条 DMA 可能还在发;等它发完再往里画。
+        vTaskDelay(pdMS_TO_TICKS(20));
         s_redraw = true;
         s_paused = false;
     }

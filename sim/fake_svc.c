@@ -192,7 +192,7 @@ void audio_play_flush(void) {}
 bool audio_playing(void) { return false; }
 
 // ---- 赛博鱼缸:模拟器里不送屏,打开后是黑屏 ----
-bool tank_svc_start(void) { return true; }
+bool tank_svc_start(void *buf, size_t bytes) { (void)buf; (void)bytes; return true; }
 void tank_svc_stop(void) {}
 void tank_svc_pause(bool paused) { (void)paused; }
 void tank_svc_key(tank_key_t key, tank_press_t press) { (void)key; (void)press; }

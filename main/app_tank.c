@@ -35,10 +35,13 @@ static void create(lv_obj_t *root)
     s_err = NULL;
     lv_obj_set_style_bg_color(root, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
-    s_running = tank_svc_start();
+    // 鱼缸期间 LVGL 不刷屏,它的绘制缓冲借给鱼缸当两条 DMA 条带,省下 30 KB。
+    lv_display_t *disp = lv_display_get_default();
+    lv_draw_buf_t *buf = disp ? lv_display_get_buf_active(disp) : NULL;
+    s_running = buf && tank_svc_start(buf->data, buf->data_size);
     if (!s_running) {
         s_err = ui_label_w(root, &ui_font_14, C_TEXT2, UI_W, LV_TEXT_ALIGN_CENTER,
-                           "内存不够,鱼缸没能打开。\n关掉语音助手或蓝牙遥控后再试。");
+                           "内存不够,鱼缸没能打开。\n关掉蓝牙遥控后再试。");
         lv_obj_align(s_err, LV_ALIGN_CENTER, 0, 0);
         shell_hints("长▲:返回");
         return;
