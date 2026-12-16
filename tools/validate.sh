@@ -116,6 +116,18 @@ run_static_checks() {
         tests/test_pomodoro.c main/pomodoro.c -o "${test_dir}/test_pomodoro"
     "${test_dir}/test_pomodoro"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_tank_tap.c main/tank_tap.c -lm -o "${test_dir}/test_tank_tap"
+    "${test_dir}/test_tank_tap"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_tank_sim.c main/tank_sim.c -lm -o "${test_dir}/test_tank_sim"
+    "${test_dir}/test_tank_sim"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_tank_art.c main/tank_art.c main/tank_art_tables.c main/tank_sim.c -lm -o "${test_dir}/test_tank_art"
+    "${test_dir}/test_tank_art"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_tank_app.c main/tank_app.c main/tank_sim.c -lm -o "${test_dir}/test_tank_app"
+    "${test_dir}/test_tank_app"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
         tests/test_icons.c main/icons.c -o "${test_dir}/test_icons"
     "${test_dir}/test_icons"
     "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \

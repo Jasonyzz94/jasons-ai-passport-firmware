@@ -802,6 +802,27 @@ static const char *R_COIN[16] = {
 };
 ICON(IC_COIN, R_COIN, PAL_SMALL);
 
+// 赛博鱼缸:黑底上发光的小丑鱼
+static const char *R_FISH[16] = {
+    "................",
+    "................",
+    "......CC........",
+    ".....CCCC.......",
+    "...OOOOOOOO..O..",
+    "..OOWWOOWWOOOO..",
+    ".OKOOWWOOWWOOO..",
+    ".OOOOWWOOWWOOOO.",
+    ".OOOOWWOOWWOOOO.",
+    "..OOOWWOOWWOOO..",
+    "...OOOOOOOO..O..",
+    ".....CCCC.......",
+    "......CC........",
+    "..C..........C..",
+    "................",
+    "................",
+};
+ICON(IC_FISH, R_FISH, PAL_SMALL);
+
 static const char *R_CLOUD_OFF[16] = {
     "................",
     "...............R",

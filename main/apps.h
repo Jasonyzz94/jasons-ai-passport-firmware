@@ -20,6 +20,7 @@ extern const app_t APP_DICE;
 extern const app_t APP_SETTINGS;
 extern const app_t APP_PET;
 extern const app_t APP_BREATH;
+extern const app_t APP_TANK;
 // 给像素宠物送奖励(番茄完成、冥想完成、和语音助手聊天)。只在 LVGL 任务里调用,会写一次存储。
 void pet_give(pet_gift_t gift);
 

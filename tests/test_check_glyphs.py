@@ -116,6 +116,29 @@ class GlyphCoverageTest(unittest.TestCase):
         self.assertIn("main/app.c:4: U+663E '显'", output)
         self.assertNotIn("U+4E2D", output)
 
+    def test_hanzi_font_missing_a_used_hanzi_fails_even_if_another_font_has_it(self) -> None:
+        # A body font has every hanzi; the title font lacks 显. The union passes,
+        # but the title would show a blank, so the per-font rule must fail.
+        self.write("assets/fonts/body_16.c", font())
+        self.write("assets/fonts/title_20b.c", font("0x175a").replace("app_font_20", "title_20b"))
+        self.write("main/app.c", 'void f(void) { lv_label_set_text(l, "中文显"); }\n')
+        code, output = self.check()
+        self.assertEqual(code, 1, output)
+        self.assertIn("assets/fonts/title_20b.c: 1 missing", output)
+        self.assertIn("U+663E '显' (first used at main/app.c:1)", output)
+        self.assertNotIn("body_16.c", output)
+
+    def test_font_without_hanzi_is_exempt_from_per_font_rule(self) -> None:
+        self.write("assets/fonts/app_font_20.c", font())
+        digits = font().replace("app_font_20", "digits_64")
+        # Keep only the ASCII cmap: drop the CJK and punctuation ranges.
+        start = digits.index("    },\n    {\n        .range_start = 12289")
+        end = digits.index("    }\n};\nconst lv_font_t")
+        self.write("assets/fonts/digits_64.c", digits[:start] + digits[end:])
+        self.write("main/app.c", 'void f(void) { lv_label_set_text(l, "中文显"); }\n')
+        code, output = self.check()
+        self.assertEqual(code, 0, output)
+
     def test_escapes_defines_and_snprintf_are_checked(self) -> None:
         self.write("main/app_font.c", font())   # fonts may live in main/ too
         self.write("main/ui.h", '#define TAB_TITLE "\\u4E00"\n')

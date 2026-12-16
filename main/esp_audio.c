@@ -49,6 +49,8 @@ static volatile bool s_analyze;
 static volatile bool s_want_pitch;
 static volatile bool s_capture;
 static audio_sink_t s_sink;
+static volatile audio_pcm_tap_t s_tap;
+static void *volatile s_tap_user;
 static void *s_sink_user;
 static volatile float s_level;
 static audio_analysis_t s_result;
@@ -190,7 +192,7 @@ static void audio_task(void *arg)
             s_an = NULL;
         }
         acmd_t c;
-        const bool busy = s_analyze || s_capture || s_metro_on || uxQueueMessagesWaiting(s_play)
+        const bool busy = s_analyze || s_capture || s_tap || s_metro_on || uxQueueMessagesWaiting(s_play)
                        || s_noise != NOISE_OFF || s_noise_playing != NOISE_OFF;
         if (xQueueReceive(s_cmd, &c, busy ? 0 : pdMS_TO_TICKS(50)) == pdTRUE) {
             if (c.type == CMD_VOLUME) bsp_audio_set_volume((uint8_t)c.arg);
@@ -219,7 +221,7 @@ static void audio_task(void *arg)
             noise_fill(&s_noise_st, (noise_type_t)s_noise_playing, nbuf, CHUNK, switching ? 0 : 150);
             bsp_audio_write(nbuf, sizeof(nbuf));
             if (switching && s_noise_st.gain_q8 == 0) s_noise_playing = s_noise;   // 渐出完成
-            if (!s_analyze && !s_metro_on) continue;
+            if (!s_analyze && !s_metro_on && !s_tap) continue;
         }
 
         // 节拍器
@@ -232,7 +234,7 @@ static void audio_task(void *arg)
                 tone(accent ? 2093 : 1568, 30, accent ? 0.8f : 0.55f);
                 next_beat += 60000 / (s_bpm > 0 ? s_bpm : 60);
             }
-            if (!s_analyze && !s_capture) {
+            if (!s_analyze && !s_capture && !s_tap) {
                 vTaskDelay(pdMS_TO_TICKS(2));
                 continue;
             }
@@ -241,7 +243,7 @@ static void audio_task(void *arg)
         }
 
         // 麦克风
-        if (s_analyze || s_capture) {
+        if (s_analyze || s_capture || s_tap) {
             if (bsp_audio_read(pcm, sizeof(pcm)) != ESP_OK) {
                 static int64_t warned;
                 if (sys_now_ms() - warned > 5000) {
@@ -258,6 +260,8 @@ static void audio_task(void *arg)
             }
             const float lvl = sqrtf((float)peak / 32768.0f);
             s_level = s_level * 0.6f + lvl * 0.4f;
+            const audio_pcm_tap_t tap = s_tap;
+            if (tap) tap(pcm, CHUNK, s_tap_user);
             if (s_analyze && s_an) {
                 analyze_push(pcm, CHUNK);
                 taskYIELD();
@@ -374,6 +378,22 @@ void audio_capture_stop(void)
     s_capture = false;
     vTaskDelay(pdMS_TO_TICKS(20));   // 让正在进行的一块编码回调走完
     s_sink = NULL;
+}
+
+bool audio_pcm_tap_start(audio_pcm_tap_t tap, void *user)
+{
+    if (!s_ok || !tap) return false;
+    s_tap_user = user;
+    s_tap = tap;
+    return true;
+}
+
+void audio_pcm_tap_stop(void)
+{
+    if (!s_tap) return;
+    s_tap = NULL;
+    vTaskDelay(pdMS_TO_TICKS(40));   // 让正在进行的一次回调走完(一块 16 ms)
+    s_tap_user = NULL;
 }
 
 float audio_input_level(void) { return s_level; }

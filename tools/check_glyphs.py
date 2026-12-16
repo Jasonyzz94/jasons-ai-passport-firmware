@@ -11,8 +11,12 @@ Scope and rules:
 
 * Fonts: every C file under the font directories (default `assets/fonts` and
   `main`) that defines an `lv_font_t` with `lv_font_fmt_txt_cmap_t` tables. The
-  check uses the union of all bundled fonts; it cannot know which font a widget
-  selects at runtime.
+  check cannot know which font a widget selects at runtime, so it applies two
+  rules: every checked character must be in at least one bundled font, and
+  every font that carries any CJK ideograph must carry every CJK ideograph the
+  strings use (a title font that lacks a new hanzi otherwise passes because a
+  body font has it, and the title shows a blank). Fonts without hanzi, such as
+  digit-only fonts, are exempt from the second rule.
 * Strings: string literals in C/C++ sources under the source directories
   (default `main`), including `#define` bodies. Comments, `#if 0` blocks,
   `#include` paths, and literals passed to logging/printing calls
@@ -333,9 +337,15 @@ def iter_files(root: Path, directories: tuple[str, ...], suffixes: set[str]) -> 
     return sorted(files)
 
 
+def is_cjk(point: int) -> bool:
+    """CJK Unified Ideographs and Extension A (the hanzi a UI string can use)."""
+    return 0x4E00 <= point <= 0x9FFF or 0x3400 <= point <= 0x4DBF
+
+
 def run(root: Path, font_dirs: tuple[str, ...], source_dirs: tuple[str, ...]) -> int:
     covered: set[int] = set()
     font_files: set[Path] = set()
+    font_points: dict[Path, set[int]] = {}
     errors: list[str] = []
     for path in iter_files(root, font_dirs, {".c"}):
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -347,6 +357,7 @@ def run(root: Path, font_dirs: tuple[str, ...], source_dirs: tuple[str, ...]) ->
         if points is not None:
             covered |= points
             font_files.add(path)
+            font_points[path] = points
 
     if errors:
         for error in errors:
@@ -358,6 +369,7 @@ def run(root: Path, font_dirs: tuple[str, ...], source_dirs: tuple[str, ...]) ->
 
     missing: dict[int, list[str]] = {}
     checked: set[int] = set()
+    used_at: dict[int, str] = {}
     for path in iter_files(root, source_dirs, SOURCE_SUFFIXES):
         if path in font_files:
             continue
@@ -372,6 +384,7 @@ def run(root: Path, font_dirs: tuple[str, ...], source_dirs: tuple[str, ...]) ->
                 if point < ASCII_LIMIT:
                     continue
                 checked.add(point)
+                used_at.setdefault(point, f"{relative}:{literal.line}")
                 if point not in covered:
                     location = f"{relative}:{literal.line}"
                     places = missing.setdefault(point, [])
@@ -387,6 +400,24 @@ def run(root: Path, font_dirs: tuple[str, ...], source_dirs: tuple[str, ...]) ->
             for location in missing[point]:
                 print(f"  {location}: U+{point:04X} '{shown}'", file=sys.stderr)
         print("Regenerate the font with these characters, or mark a line that is never "
+              f"displayed with a '{IGNORE_MARKER}' comment.", file=sys.stderr)
+        return 1
+    used_cjk = {point for point in checked if is_cjk(point)}
+    partial: list[tuple[str, list[int]]] = []
+    for path in sorted(font_points):
+        points = font_points[path]
+        if not any(is_cjk(point) for point in points):
+            continue
+        lacking = sorted(used_cjk - points)
+        if lacking:
+            partial.append((path.relative_to(root).as_posix(), lacking))
+    if partial:
+        print("Glyph coverage: FAIL (a font with hanzi lacks hanzi used by the UI)", file=sys.stderr)
+        for name, lacking in partial:
+            print(f"  {name}: {len(lacking)} missing", file=sys.stderr)
+            for point in lacking:
+                print(f"    U+{point:04X} '{chr(point)}' (first used at {used_at[point]})", file=sys.stderr)
+        print("Regenerate the fonts with tools/gen_fonts.py, or mark a line that is never "
               f"displayed with a '{IGNORE_MARKER}' comment.", file=sys.stderr)
         return 1
     print(f"Glyph coverage: PASS ({len(checked)} non-ASCII code point(s) covered by "
