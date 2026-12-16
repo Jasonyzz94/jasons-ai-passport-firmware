@@ -112,6 +112,18 @@ run_static_checks() {
         tests/test_bsp_audio_recovery.c components/bsp/src/bsp_es8311_sleep_check.c \
         -o "${test_dir}/test_bsp_audio_recovery"
     "${test_dir}/test_bsp_audio_recovery"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_tank_tap.c main/tank_tap.c -lm -o "${test_dir}/test_tank_tap"
+    "${test_dir}/test_tank_tap"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_tank_sim.c main/tank_sim.c -lm -o "${test_dir}/test_tank_sim"
+    "${test_dir}/test_tank_sim"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_tank_art.c main/tank_art.c main/tank_sim.c -lm -o "${test_dir}/test_tank_art"
+    "${test_dir}/test_tank_art"
+    "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -Imain \
+        tests/test_tank_app.c main/tank_app.c main/tank_sim.c -lm -o "${test_dir}/test_tank_app"
+    "${test_dir}/test_tank_app"
     for demo in audio low_power ble wifi; do
         "${CC:-cc}" -std=c11 -Wall -Wextra -Werror \
             -ffunction-sections -fdata-sections -Itests/demo_stubs -Imain \

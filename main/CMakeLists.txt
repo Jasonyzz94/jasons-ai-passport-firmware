@@ -1,16 +1,14 @@
 idf_component_register(
     SRCS "main.c"
-         "demo_navigation.c"
-         "ui_pixel.c"
-         "ui_pixel_math.c"
-         "demo_display.c"
-         "demo_button.c"
-         "demo_audio.c"
-         "demo_battery.c"
-         "demo_radio.c"
-         "demo_wifi.c"
-         "demo_ble.c"
-         "demo_low_power.c"
+         "tank_app.c"
+         "tank_art.c"
+         "tank_sim.c"
+         "tank_tap.c"
+         "tank_text_lvgl.c"
     INCLUDE_DIRS "."
-    REQUIRES bsp bt esp_event esp_hw_support esp_netif esp_timer esp_wifi nvs_flash
+    REQUIRES bsp esp_lcd esp_timer nvs_flash
 )
+
+# The renderer, world and knock detector run every frame / every sample on a
+# core without an FPU; build them optimised even in debug configurations.
+set_source_files_properties(tank_art.c tank_sim.c tank_tap.c PROPERTIES COMPILE_OPTIONS "-O2")
