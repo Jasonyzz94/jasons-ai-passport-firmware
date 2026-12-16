@@ -43,6 +43,7 @@ extern const pixel_sprite_t IC_CAMERA;
 extern const pixel_sprite_t IC_CHAT;
 extern const pixel_sprite_t IC_HEART;
 extern const pixel_sprite_t IC_COIN;
+extern const pixel_sprite_t IC_FISH;
 extern const pixel_sprite_t IC_CLOUD_OFF;
 extern const pixel_sprite_t IC_CHECK;
 extern const pixel_sprite_t IC_BELL;

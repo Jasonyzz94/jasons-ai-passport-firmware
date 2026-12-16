@@ -7,10 +7,14 @@ idf_component_register(
     SRCS ${TOOLBOX_SRCS}
          "shell.c" "ui.c" "icons.c" "pixel_art.c" "settings.c"
          "pomodoro.c" "audio_dsp.c" "hid_keymap.c" "ble_sec.c" "link_proto.c" "weather_shape.c" "noise_gen.c" "ics_parse.c" "pet.c" "pet_art.c" "breath.c" "voice_cfg.c" "wifi_list.c"
+         "tank_app.c" "tank_art.c" "tank_sim.c" "tank_tap.c" "tank_text_lvgl.c"
     INCLUDE_DIRS "."
-    REQUIRES bsp esp_timer nvs_flash esp_wifi esp_netif esp_event esp_http_client
+    REQUIRES bsp esp_lcd esp_timer nvs_flash esp_wifi esp_netif esp_event esp_http_client
              esp_http_server json lwip bt esp_hid mbedtls
 )
+
+# 鱼缸的渲染、世界与敲击检测每帧/每个采样都要跑,C3 没有 FPU,调试配置下也按 -O2 编。
+set_source_files_properties(tank_art.c tank_sim.c tank_tap.c PROPERTIES COMPILE_OPTIONS "-O2")
 
 # 生成的中文/数字字库(tools/gen_fonts.py)
 file(GLOB TOOLBOX_FONTS "${CMAKE_CURRENT_LIST_DIR}/../assets/fonts/*.c")

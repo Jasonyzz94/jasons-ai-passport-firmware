@@ -1,5 +1,6 @@
 // sim/fake_svc.c —— svc.h 的假实现,只为桌面截图提供逼真数据。
 #include "sim.h"
+#include "tank_svc.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -183,10 +184,18 @@ void audio_metronome_run(bool on) { (void)on; }
 uint32_t audio_metronome_ticks(void) { return (uint32_t)(g_sim_now_ms * s_bpm / 60000); }
 bool audio_capture_start(audio_sink_t sink, void *user) { (void)sink; (void)user; return true; }
 void audio_capture_stop(void) {}
+bool audio_pcm_tap_start(audio_pcm_tap_t tap, void *user) { (void)tap; (void)user; return true; }
+void audio_pcm_tap_stop(void) {}
 float audio_input_level(void) { return g_fake.level; }
 bool audio_play_push(const uint8_t *b, size_t l) { (void)b; (void)l; return true; }
 void audio_play_flush(void) {}
 bool audio_playing(void) { return false; }
+
+// ---- 赛博鱼缸:模拟器里不送屏,打开后是黑屏 ----
+bool tank_svc_start(void) { return true; }
+void tank_svc_stop(void) {}
+void tank_svc_pause(bool paused) { (void)paused; }
+void tank_svc_key(tank_key_t key, tank_press_t press) { (void)key; (void)press; }
 
 // ---- BLE ----
 bool ble_hid_start(void) { return true; }

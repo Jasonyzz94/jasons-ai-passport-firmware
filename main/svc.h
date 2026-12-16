@@ -182,6 +182,11 @@ typedef void (*audio_sink_t)(const uint8_t *block, size_t len, void *user);
 bool audio_capture_start(audio_sink_t sink, void *user);
 void audio_capture_stop(void);
 float audio_input_level(void);          // 0..1,界面电平
+// 原始麦克风 PCM(16 kHz、16 位、单声道,每次 256 个采样)。回调在音频任务里执行,
+// 必须很快且不能碰 LVGL。同一时间只能有一个使用者(鱼缸的敲击检测)。
+typedef void (*audio_pcm_tap_t)(const int16_t *pcm, size_t samples, void *user);
+bool audio_pcm_tap_start(audio_pcm_tap_t tap, void *user);
+void audio_pcm_tap_stop(void);
 // 播放:推入 ADPCM 块(任意任务),音频任务解码播放。
 bool audio_play_push(const uint8_t *block, size_t len);
 void audio_play_flush(void);            // 丢弃队列
