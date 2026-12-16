@@ -24,6 +24,8 @@ void local_tls_last(unsigned *free_k, unsigned *largest_k, bool *ui_tight);
 bool ble_radio_busy(void);
 // 蓝牙启动 / 运行期间让出界面的应急内存储备(esp_lv_mem.c)。
 void lv_mem_reserve_suspend(bool on);
+// 配网热点 + 网页服务器开着时同样让出储备(与蓝牙各自计)。
+void lv_mem_reserve_suspend_portal(bool on);
 
 // 发现协议(与 server/passport_server/discovery.py 保持一致)
 #define RELAY_DISCOVERY_PORT 8788
